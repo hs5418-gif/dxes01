@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>羽球場預約系統 - 雲端同步版</title>
+    <style>
+        /* CSS 保持不變，加入一個連線狀態指示燈 */
+        :root {
+            --primary-color: #2c3e50;
+            --admin-color: #e74c3c;
+            --user-color: #27ae60;
+            --bg-color: #f8f9fa;
+            --court-a: #34495e; --court-b: #2980b9; --court-c: #8e44ad; --court-d: #d35400;
+        }
+        body { font-family: "PingFang TC", "Microsoft JhengHei", sans-serif; background-color: var(--bg-color); margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .admin-btn { background: #eee; padding: 10px 20px; border-radius: 50px; cursor: pointer; border: none; font-weight: bold; }
+        .admin-btn.logged-in { background: var(--admin-color); color: white; }
+        .day-tabs { display: flex; gap: 5px; margin-bottom: 20px; overflow-x: auto; padding-bottom: 10px; }
+        .day-tab { padding: 12px 25px; background: white; border: 1px solid #ddd; border-radius: 8px; cursor: pointer; white-space: nowrap; font-weight: bold; }
+        .day-tab.active { background: var(--primary-color); color: white; }
+        .booking-form { background: white; padding: 25px; border-radius: 10px; margin-bottom: 30px; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 15px; align-items: flex-end; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .form-group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-size: 13px; font-weight: bold; color: #666; }
+        input, select { padding: 10px; border: 1px solid #ccc; border-radius: 6px; }
+        .btn-add { background: var(--user-color); color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        .courts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+        .court-card { background: white; border-radius: 12px; min-height: 400px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); display: flex; flex-direction: column; overflow: hidden; }
+        .court-header { padding: 15px; color: white; text-align: center; font-weight: bold; }
+        .court-A .court-header { background: var(--court-a); }
+        .court-B .court-header { background: var(--court-b); }
+        .court-C .court-header { background: var(--court-c); }
+        .court-D .court-header { background: var(--court-d); }
+        .court-body { padding: 15px; flex-grow: 1; background: #fafafa; }
+        .booking-item { background: white; border-left: 5px solid #3498db; padding: 12px; margin-bottom: 12px; border-radius: 4px; position: relative; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .del-btn { position: absolute; right: 8px; top: 8px; background: #ff7675; color: white; border: none; border-radius: 4px; cursor: pointer; padding: 2px 8px; font-size: 12px; display: none; }
+        .is-admin .del-btn { display: block; }
+        .no-booking { color: #bbb; text-align: center; margin-top: 60px; font-style: italic; }
+        #cloudStatus { font-size: 12px; color: #27ae60; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <div>
+            <h1 style="margin:0;">🏸 羽球場預約系統 <span id="cloudStatus">● 雲端連線中</span></h1>
+            <div id="statusLabel" style="font-size:14px; margin-top:5px; color:#666;">身分：一般使用者</div>
+        </div>
+        <button class="admin-btn" id="adminBtn">🔐 管理員登入</button>
+    </header>
+
+    <div class="day-tabs">
+        <div class="day-tab active" data-day="週一">週一</div>
+        <div class="day-tab" data-day="週二">週二</div>
+        <div class="day-tab" data-day="週三">週三</div>
+        <div class="day-tab" data-day="週四">週四</div>
+        <div class="day-tab" data-day="週五">週五</div>
+        <div class="day-tab" data-day="週六">週六</div>
+        <div class="day-tab" data-day="週日">週日</div>
+    </div>
+
+    <div class="booking-form">
+        <div class="form-group"><label>預約日期</label><input type="text" id="selectedDayDisplay" readonly style="background:#eee;"></div>
+        <div class="form-group">
+            <label>羽球場</label>
+            <select id="courtSelect">
+                <option value="A">羽球場 A</option><option value="B">羽球場 B</option><option value="C">羽球場 C</option><option value="D">羽球場 D</option>
+            </select>
+        </div>
+        <div class="form-group"><label>借用人</label><input type="text" id="userName" placeholder="姓名"></div>
+        <div class="form-group"><label>開始</label><input type="time" id="startTime" value="09:00"></div>
+        <div class="form-group"><label>結束</label><input type="time" id="endTime" value="10:00"></div>
+        <button class="btn-add" id="addBtn">新增預約</button>
+    </div>
+
+    <div class="courts-grid" id="courtsGrid"></div>
+</div>
+
+<!-- 引入 Firebase SDK (模組化版本) -->
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+    // ----------------------------------------------------------------
+    // ⚠️ 請在此處貼上你從 Firebase Console 取得的配置內容
+    // ----------------------------------------------------------------
+ const firebaseConfig = {
+  apiKey: "AIzaSyDMe1DWGz7f3ljxJzbK47ZJcRTJsj9FwXk",
+  authDomain: "dxes01.firebaseapp.com",
+  databaseURL: "https://dxes01-default-rtdb.firebaseio.com",
+  projectId: "dxes01",
+  storageBucket: "dxes01.firebasestorage.app",
+  messagingSenderId: "888405268834",
+  appId: "1:888405268834:web:2a2e38483033e93016743b",
+  measurementId: "G-0033TXNZD7"
+};
+
+    // 初始化 Firebase
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const dbRef = ref(db, 'badminton_bookings');
+
+    // 系統變數
+    let database = { '週一': [], '週二': [], '週三': [], '週四': [], '週五': [], '週六': [], '週日': [] };
+    let isAdmin = false;
+    let currentDay = '週一';
+    const ADMIN_PASSWORD = "8888";
+
+    // --- 雲端數據同步 ---
+    // 當 Firebase 資料變動時，自動觸發此函式
+    onValue(dbRef, (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+            database = data;
+        }
+        render(); // 收到新資料，立即重新繪製畫面
+        document.getElementById('cloudStatus').innerText = "● 雲端已同步";
+        document.getElementById('cloudStatus').style.color = "#27ae60";
+    });
+
+    // 儲存到雲端
+    function saveToCloud() {
+        document.getElementById('cloudStatus').innerText = "○ 同步中...";
+        document.getElementById('cloudStatus').style.color = "#f39c12";
+        set(dbRef, database);
+    }
+
+    // --- UI 邏輯 ---
+    function render() {
+        const grid = document.getElementById('courtsGrid');
+        grid.innerHTML = '';
+        ['A', 'B', 'C', 'D'].forEach(courtId => {
+            const card = document.createElement('div');
+            card.className = `court-card court-${courtId}`;
+            const bookings = (database[currentDay] || [])
+                .filter(b => b.court === courtId)
+                .sort((a, b) => a.start.localeCompare(b.start));
+
+            let html = bookings.length === 0 ? '<div class="no-booking">目前無預約</div>' : 
+                bookings.map(b => `
+                    <div class="booking-item">
+                        <button class="del-btn" data-id="${b.id}">刪除</button>
+                        <span class="time-tag">⏰ ${b.start} - ${b.end}</span>
+                        <span class="user-tag">👤 ${b.name}</span>
+                    </div>
+                `).join('');
+
+            card.innerHTML = `<div class="court-header">羽球場 ${courtId}</div><div class="court-body">${html}</div>`;
+            grid.appendChild(card);
+        });
+
+        // 綁定刪除按鈕事件 (因為是動態生成的)
+        document.querySelectorAll('.del-btn').forEach(btn => {
+            btn.onclick = () => {
+                const id = btn.getAttribute('data-id');
+                if(confirm('確定刪除？')) {
+                    database[currentDay] = database[currentDay].filter(b => b.id != id);
+                    saveToCloud();
+                }
+            };
+        });
+    }
+
+    function switchDay(day) {
+        currentDay = day;
+        document.querySelectorAll('.day-tab').forEach(tab => {
+            tab.classList.toggle('active', tab.getAttribute('data-day') === day);
+        });
+        document.getElementById('selectedDayDisplay').value = day;
+        render();
+    }
+
+    // --- 事件綁定 ---
+    document.getElementById('addBtn').onclick = () => {
+        const court = document.getElementById('courtSelect').value;
+        const name = document.getElementById('userName').value.trim();
+        const start = document.getElementById('startTime').value;
+        const end = document.getElementById('endTime').value;
+
+        if (!name) return alert("請輸入姓名");
+        if (start >= end) return alert("時間錯誤");
+
+        const dayBookings = database[currentDay] || [];
+        const hasOverlap = dayBookings.some(b => b.court === court && ((start >= b.start && start < b.end) || (end > b.start && end <= b.end)));
+        if (hasOverlap) return alert("此時段已有預約！");
+
+        if(!database[currentDay]) database[currentDay] = [];
+        database[currentDay].push({ id: Date.now(), court, name, start, end });
+        saveToCloud();
+        document.getElementById('userName').value = '';
+    };
+
+    document.getElementById('adminBtn').onclick = () => {
+        if (!isAdmin) {
+            if (prompt("管理員密碼：") === ADMIN_PASSWORD) {
+                isAdmin = true;
+                document.getElementById('adminBtn').innerText = "🔓 登出管理員";
+                document.getElementById('adminBtn').classList.add('logged-in');
+                document.body.classList.add('is-admin');
+                document.getElementById('statusLabel').innerText = "身分：管理員";
+            }
+        } else {
+            isAdmin = false;
+            document.getElementById('adminBtn').innerText = "🔐 管理員登入";
+            document.getElementById('adminBtn').classList.remove('logged-in');
+            document.body.classList.remove('is-admin');
+            document.getElementById('statusLabel').innerText = "身分：一般使用者";
+        }
+        render();
+    };
+
+    document.querySelectorAll('.day-tab').forEach(tab => {
+        tab.onclick = () => switchDay(tab.getAttribute('data-day'));
+    });
+
+    // 初始執行
+    switchDay('週一');
+</script>
+
+</body>
+</html>
